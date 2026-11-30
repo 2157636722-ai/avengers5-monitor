@@ -1,10 +1,16 @@
 name: SHO ticket radar - setup test
 on:
   workflow_dispatch:
+    inputs:
+      test_wechat:
+        description: Also send a WeChat test message
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   wechat-test:
+    if: inputs.test_wechat
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -34,10 +40,11 @@ jobs:
       - name: Check public source access
         run: |
           python3 - <<'PY'
-          import urllib.request, urllib.robotparser, urllib.parse, re
+          import urllib.request, urllib.robotparser, urllib.parse, urllib.error, re
           from html import unescape
           url = "https://www.maoyan.com/cinema/227?poi=1575979"
           agent = "SHO-Ticket-Radar/0.1"
+          stage = "robots.txt"
           try:
               robots = urllib.robotparser.RobotFileParser()
               robots.set_url("https://www.maoyan.com/robots.txt")
@@ -49,13 +56,16 @@ jobs:
               robots.parse(rules.splitlines())
               if not robots.can_fetch(agent, url):
                   raise SystemExit("Source disallows this automated request. Stop and use an approved source.")
+              stage = "cinema page"
               request = urllib.request.Request(url, headers={"User-Agent":agent})
               with urllib.request.urlopen(request, timeout=20) as response:
                   page = response.read(3000000).decode("utf-8", errors="replace")
                   if urllib.parse.urlparse(response.geturl()).hostname != "www.maoyan.com":
                       raise ValueError("unexpected redirect")
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f"Source not verified at {stage}: HTTP {e.code}. No automatic retries or bypass.") from None
           except Exception as e:
-              raise SystemExit("Source not verified: " + type(e).__name__ + ". No automatic retries or bypass.") from None
+              raise SystemExit(f"Source not verified at {stage}: {type(e).__name__}. No automatic retries or bypass.") from None
           plain = unescape(re.sub(r"<[^>]+>", " ", page))
           if "上海影城" not in plain or "放映时间" not in plain:
               raise SystemExit("Expected cinema/schedule markers missing; source not verified.")
