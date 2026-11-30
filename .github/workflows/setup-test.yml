@@ -1,0 +1,64 @@
+name: SHO ticket radar - setup test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wechat-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Send one test message
+        env:
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse
+          key = os.getenv("SERVERCHAN_SENDKEY", "")
+          if not key.startswith("SCT"):
+              raise SystemExit("Missing or invalid SERVERCHAN_SENDKEY repository secret.")
+          data = urllib.parse.urlencode({"title":"复联5放票雷达：微信测试", "desp":"上海影城 SHO：微信通知通道测试。此消息不代表已开票。"}).encode()
+          try:
+              with urllib.request.urlopen("https://sctapi.ftqq.com/" + key + ".send", data=data, timeout=20) as response:
+                  result = json.load(response)
+          except Exception:
+              raise SystemExit("ServerChan HTTP or network error; check channel and secret.") from None
+          if result.get("code") != 0:
+              raise SystemExit("ServerChan rejected request; check dashboard and quota.")
+          print("ServerChan accepted test message. Verify receipt in WeChat.")
+          PY
+  source-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public source access
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.robotparser, urllib.parse, re
+          from html import unescape
+          url = "https://www.maoyan.com/cinema/227?poi=1575979"
+          agent = "SHO-Ticket-Radar/0.1"
+          try:
+              robots = urllib.robotparser.RobotFileParser()
+              robots.set_url("https://www.maoyan.com/robots.txt")
+              request = urllib.request.Request(robots.url, headers={"User-Agent":agent})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  rules = response.read(200000).decode("utf-8", errors="replace")
+              if "<html" in rules.lower():
+                  raise ValueError("robots response not plain text")
+              robots.parse(rules.splitlines())
+              if not robots.can_fetch(agent, url):
+                  raise SystemExit("Source disallows this automated request. Stop and use an approved source.")
+              request = urllib.request.Request(url, headers={"User-Agent":agent})
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  page = response.read(3000000).decode("utf-8", errors="replace")
+                  if urllib.parse.urlparse(response.geturl()).hostname != "www.maoyan.com":
+                      raise ValueError("unexpected redirect")
+          except Exception as e:
+              raise SystemExit("Source not verified: " + type(e).__name__ + ". No automatic retries or bypass.") from None
+          plain = unescape(re.sub(r"<[^>]+>", " ", page))
+          if "上海影城" not in plain or "放映时间" not in plain:
+              raise SystemExit("Expected cinema/schedule markers missing; source not verified.")
+          print("Public page markers found. This does not verify permission for continuous polling or ticket status.")
+          print("Target title present:", bool(re.search(r"复仇者联盟\s*[5５五]|毁灭之日|Avengers\s*[:：]?\s*Doomsday", plain, re.I)))
+          PY
