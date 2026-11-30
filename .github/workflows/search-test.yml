@@ -1,0 +1,49 @@
+name: SHO public search - source test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  search-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check authorized search API
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, re
+          key = os.environ.get("TAVILY_API_KEY", "")
+          if not key:
+              raise SystemExit("Missing TAVILY_API_KEY repository secret.")
+          payload = {
+              "query": "复仇者联盟5 毁灭之日 上海影城 SHO 12月16日 正式预售 排片 选座购票",
+              "search_depth": "basic", "topic": "general",
+              "max_results": 10, "include_answer": False,
+              "include_raw_content": False, "auto_parameters": False
+          }
+          req = urllib.request.Request("https://api.tavily.com/search",
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=45) as response:
+                  result = json.load(response)
+          except urllib.error.HTTPError as e:
+              raise SystemExit(f"Search API HTTP {e.code}") from None
+          except Exception:
+              raise SystemExit("Search API network or response error.") from None
+          rows = result.get("results")
+          if not isinstance(rows, list):
+              raise SystemExit("Unexpected search response.")
+          print("Search API reached successfully. Results:", len(rows))
+          for row in rows:
+              title = str(row.get("title", ""))
+              content = str(row.get("content", ""))
+              combined = title + " " + content
+              target = bool(re.search(r"复仇者联盟\s*[5５五]|复联\s*[5５五]|毁灭之日|Avengers.{0,15}Doomsday", combined, re.I))
+              cinema = bool(re.search(r"上海影城\s*[（(·-]?\s*SHO|上海影城", combined, re.I))
+              print("RESULT " + json.dumps({"title":title,"url":row.get("url"),"snippet":content[:700],
+                    "film_match":target,"cinema_match":cinema}, ensure_ascii=False))
+          print("This is a search-index test, not live ticket availability. No WeChat messages sent.")
+          PY
