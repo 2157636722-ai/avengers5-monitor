@@ -1,0 +1,35 @@
+name: SHO ticket radar - public search backup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,37 * 30 11 *'
+    - cron: '7,37 * 1-18 12 *'
+permissions:
+  contents: write
+concurrency:
+  group: sho-search-radar
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Search public ticket leads
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+        run: python3 search_monitor.py
+      - name: Persist deduplication state
+        run: |
+          if [ -f state/search-monitor.json ]; then
+            git add state/search-monitor.json
+            if ! git diff --cached --quiet; then
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -m 'Update search alert deduplication state'
+              git push origin HEAD:main
+            fi
+          fi
